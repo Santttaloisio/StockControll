@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { Fragment, useEffect, useMemo, useState, type FormEvent } from 'react'
 import './App.css'
 
 type StoreSummary = {
@@ -146,6 +146,11 @@ function App() {
     () => sessionStorage.getItem(selectedStoreKey) ?? '',
   )
   const [products, setProducts] = useState<CatalogProduct[]>([])
+  const [lowStockThreshold, setLowStockThreshold] = useState(0)
+  const [lowStockThresholdDraft, setLowStockThresholdDraft] = useState('0')
+  const [lowStockThresholdSaving, setLowStockThresholdSaving] = useState(false)
+  const [lowStockThresholdError, setLowStockThresholdError] = useState('')
+  const [lowStockThresholdNotice, setLowStockThresholdNotice] = useState('')
   const [locations, setLocations] = useState<InventoryLocation[]>([])
   const [recentMovements, setRecentMovements] = useState<MovementRecord[]>([])
   const [activeSection, setActiveSection] = useState<'products' | 'movements' | 'analytics'>('products')
@@ -198,10 +203,10 @@ function App() {
   const variants = products.flatMap((product) => product.variants)
   const movementWritable = ['owner', 'admin', 'manager'].includes(selectedStore?.role ?? '')
   const totalUnits = variants.reduce((total, variant) => total + variant.quantity, 0)
-  const lowStockVariants = variants.filter((variant) => variant.quantity <= 3).length
+  const lowStockVariants = variants.filter((variant) => variant.quantity <= lowStockThreshold).length
   const lowStockItems = products.flatMap((product) =>
     product.variants
-      .filter((variant) => variant.quantity <= 3)
+      .filter((variant) => variant.quantity <= lowStockThreshold)
       .map((variant) => ({ product, variant })),
   )
   const seasonalProduct = productAnalytics?.products.find(
@@ -320,12 +325,24 @@ function App() {
     }
 
     let active = true
-    apiRequest<{ data: CatalogProduct[] }>(
-      `/api/stores/${selectedStoreId}/inventory/products`,
-      accessToken,
-    )
-      .then(({ data }) => {
-        if (active) setProducts(data)
+    Promise.all([
+      apiRequest<{ data: CatalogProduct[] }>(
+        `/api/stores/${selectedStoreId}/inventory/products`,
+        accessToken,
+      ),
+      apiRequest<{ data: { lowStockThreshold: number } }>(
+        `/api/stores/${selectedStoreId}/inventory/settings`,
+        accessToken,
+      ),
+    ])
+      .then(([{ data: catalog }, { data: settings }]) => {
+        if (active) {
+          setProducts(catalog)
+          setLowStockThreshold(settings.lowStockThreshold)
+          setLowStockThresholdDraft(String(settings.lowStockThreshold))
+          setLowStockThresholdError('')
+          setLowStockThresholdNotice('')
+        }
       })
       .catch((requestError: unknown) => {
         if (active) {
@@ -370,6 +387,8 @@ function App() {
     setSelectedStoreId('')
     setStores([])
     setProducts([])
+    setLowStockThreshold(0)
+    setLowStockThresholdDraft('0')
     setLocations([])
     setRecentMovements([])
     setProductAnalytics(null)
@@ -377,6 +396,43 @@ function App() {
     setAnalyticsNotice('')
     setAnalyticsError('')
     setError('')
+  }
+
+  async function saveLowStockThreshold(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!accessToken || !selectedStoreId || !['owner', 'admin'].includes(selectedStore?.role ?? '')) {
+      return
+    }
+
+    const threshold = Number(lowStockThresholdDraft)
+    if (!Number.isSafeInteger(threshold) || threshold < 0 || threshold > 2_147_483_647) {
+      setLowStockThresholdError('Ingresá un número entero entre 0 y 2.147.483.647.')
+      setLowStockThresholdNotice('')
+      return
+    }
+
+    setLowStockThresholdSaving(true)
+    setLowStockThresholdError('')
+    setLowStockThresholdNotice('')
+    try {
+      const { data } = await apiRequest<{ data: { lowStockThreshold: number } }>(
+        `/api/stores/${selectedStoreId}/inventory/settings`,
+        accessToken,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ lowStockThreshold: threshold }),
+        },
+      )
+      setLowStockThreshold(data.lowStockThreshold)
+      setLowStockThresholdDraft(String(data.lowStockThreshold))
+      setLowStockThresholdNotice('Umbral de stock bajo actualizado para esta tienda.')
+    } catch (requestError) {
+      setLowStockThresholdError(
+        requestError instanceof Error ? requestError.message : 'No se pudo guardar el umbral.',
+      )
+    } finally {
+      setLowStockThresholdSaving(false)
+    }
   }
 
   async function importCatalog() {
@@ -660,6 +716,11 @@ function App() {
                 setPageLoading(true)
                 setActivityLoading(true)
                 setProducts([])
+                setLowStockThreshold(0)
+                setLowStockThresholdDraft('0')
+                setLowStockThresholdError('')
+                setLowStockThresholdNotice('')
+                setShowLowStockDetails(false)
                 setLocations([])
                 setRecentMovements([])
                 setProductAnalytics(null)
@@ -742,7 +803,13 @@ function App() {
             >
               <span className="summary-icon orange" aria-hidden="true">!</span>
               <div><span>Stock bajo</span><strong>{lowStockVariants}</strong></div>
-              <small>{showLowStockDetails ? 'ocultar detalle' : 'ver variantes con hasta 3 unidades'}</small>
+              <small>
+                {showLowStockDetails
+                  ? 'ocultar detalle'
+                  : lowStockThreshold === 0
+                    ? 'variantes sin unidades'
+                    : `hasta ${lowStockThreshold} unidades`}
+              </small>
             </button>
           </section>
           }
@@ -752,7 +819,10 @@ function App() {
               <div className="low-stock-heading">
                 <div>
                   <h2 id="low-stock-title">Variantes con stock bajo</h2>
-                  <p>Se muestran las variantes con 3 unidades disponibles o menos, sumando todas las ubicaciones.</p>
+                  <p>
+                    Se muestran las variantes con {lowStockThreshold} unidades disponibles o menos,
+                    sumando todas las ubicaciones.
+                  </p>
                 </div>
                 <button
                   aria-label="Cerrar detalle de stock bajo"
@@ -763,6 +833,47 @@ function App() {
                   ×
                 </button>
               </div>
+              {['owner', 'admin'].includes(selectedStore?.role ?? '') ? (
+                <form className="low-stock-settings" onSubmit={saveLowStockThreshold}>
+                  <label htmlFor="low-stock-threshold">Alertar cuando queden</label>
+                  <input
+                    id="low-stock-threshold"
+                    max="2147483647"
+                    min="0"
+                    onChange={(event) => {
+                      setLowStockThresholdDraft(event.target.value)
+                      setLowStockThresholdError('')
+                      setLowStockThresholdNotice('')
+                    }}
+                    required
+                    step="1"
+                    type="number"
+                    value={lowStockThresholdDraft}
+                  />
+                  <span>unidades o menos</span>
+                  <button
+                    className="primary-button"
+                    disabled={
+                      lowStockThresholdSaving ||
+                      lowStockThresholdDraft === String(lowStockThreshold)
+                    }
+                    type="submit"
+                  >
+                    {lowStockThresholdSaving ? 'Guardando…' : 'Guardar'}
+                  </button>
+                </form>
+              ) : (
+                <p className="low-stock-readonly">
+                  Umbral configurado para esta tienda: {lowStockThreshold} unidades o menos.
+                  Solo owner y admin pueden cambiarlo.
+                </p>
+              )}
+              {lowStockThresholdError && (
+                <p className="feedback error low-stock-feedback" role="alert">{lowStockThresholdError}</p>
+              )}
+              {lowStockThresholdNotice && (
+                <p className="feedback success low-stock-feedback" role="status">{lowStockThresholdNotice}</p>
+              )}
               {lowStockItems.length === 0 ? (
                 <p className="low-stock-empty">No hay variantes con stock bajo.</p>
               ) : (
@@ -1183,10 +1294,17 @@ function App() {
           </section>
           </>}
 
-          {activeSection === 'products' && <section aria-labelledby="catalog-title" className="catalog-card">
+          {activeSection === 'products' && <section aria-labelledby="catalog-title" className="catalog-card inventory-catalog">
             <div className="catalog-toolbar">
-              <div>
-                <h2 id="catalog-title">Catálogo</h2>
+              <div className="catalog-heading">
+                <div className="catalog-title-line">
+                  <h2 id="catalog-title">Catálogo</h2>
+                  {products.length > 0 && (
+                    <span className="catalog-count">
+                      {products.length} {products.length === 1 ? 'producto' : 'productos'}
+                    </span>
+                  )}
+                </div>
                 <p>Productos, SKU y cantidades disponibles</p>
               </div>
               <label className="search-field">
@@ -1231,54 +1349,74 @@ function App() {
                 <table className="product-table">
                   <thead>
                     <tr>
-                      <th>Producto / SKU</th>
-                      <th>Variante</th>
-                      <th>Origen</th>
+                      <th>Producto</th>
+                      <th>Variante / SKU</th>
+                      <th>Canal</th>
                       <th className="quantity-cell">Stock disponible</th>
                     </tr>
                   </thead>
                   <tbody>
                     {filteredProducts.map((product) => (
-                      product.variants.length > 0
-                        ? product.variants.map((variant, index) => (
-                          <tr key={variant.id}>
-                            <td>
-                              <div className="catalog-product">
-                                {index === 0 && <ProductThumbnail imageUrl={product.imageUrl} name={product.name} />}
-                                <div className="product-name">
-                                  {index === 0 ? product.name : <span className="continued-product">{product.name}</span>}
+                      <Fragment key={product.id}>
+                        {product.variants.length > 0
+                          ? product.variants.map((variant, index) => (
+                            <tr className={index === 0 ? 'product-group-start' : undefined} key={variant.id}>
+                              {index === 0 && (
+                                <td className="catalog-product-cell" rowSpan={product.variants.length}>
+                                  <div className="catalog-product">
+                                    <ProductThumbnail imageUrl={product.imageUrl} name={product.name} />
+                                    <div className="catalog-product-copy">
+                                      <div className="product-name">{product.name}</div>
+                                    </div>
+                                  </div>
+                                </td>
+                              )}
+                              <td>
+                                <div className="variant-name">
+                                  {[variant.size, variant.color].filter(Boolean).join(' · ') || 'Estándar'}
                                 </div>
-                              </div>
-                              <span className="sku-label">{variant.sku ? `SKU ${variant.sku}` : 'Sin SKU'}</span>
-                            </td>
-                            <td>
-                              {[variant.size, variant.color].filter(Boolean).join(' · ') || 'Estándar'}
-                            </td>
-                            <td>
-                              {product.tiendanubeProductId
-                                ? <span className="source-badge"><span /> Tiendanube</span>
-                                : <span className="source-local">Local</span>}
-                            </td>
-                            <td className="quantity-cell">
-                              <span className={`stock-pill ${variant.quantity <= 3 ? 'low' : 'normal'}`}>
-                                {variant.quantity} un.
-                              </span>
-                            </td>
-                          </tr>
-                        ))
-                        : (
-                          <tr key={product.id}>
-                            <td>
-                              <div className="catalog-product">
-                                <ProductThumbnail imageUrl={product.imageUrl} name={product.name} />
-                                <div className="product-name">{product.name}</div>
-                              </div>
-                            </td>
-                            <td>Sin variantes</td>
-                            <td>{product.tiendanubeProductId ? 'Tiendanube' : 'Local'}</td>
-                            <td className="quantity-cell"><span className="stock-pill low">0 un.</span></td>
-                          </tr>
-                        )
+                                <span className="sku-label">{variant.sku ? `SKU ${variant.sku}` : 'Sin SKU'}</span>
+                              </td>
+                              {index === 0 && (
+                                <td className="catalog-source-cell" rowSpan={product.variants.length}>
+                                  {product.tiendanubeProductId
+                                    ? <span className="source-badge"><span /> Tiendanube</span>
+                                    : <span className="source-local-badge">Local</span>}
+                                </td>
+                              )}
+                              <td className="quantity-cell">
+                                <span
+                                  className={`stock-pill ${
+                                    variant.quantity === 0 ? 'empty' : variant.quantity <= 3 ? 'low' : 'normal'
+                                  }`}
+                                >
+                                  {variant.quantity} <span>un.</span>
+                                </span>
+                              </td>
+                            </tr>
+                          ))
+                          : (
+                            <tr className="product-group-start">
+                              <td className="catalog-product-cell">
+                                <div className="catalog-product">
+                                  <ProductThumbnail imageUrl={product.imageUrl} name={product.name} />
+                                  <div className="catalog-product-copy">
+                                    <div className="product-name">{product.name}</div>
+                                  </div>
+                                </div>
+                              </td>
+                              <td><span className="variant-name">Sin variantes</span></td>
+                              <td className="catalog-source-cell">
+                                {product.tiendanubeProductId
+                                  ? <span className="source-badge"><span /> Tiendanube</span>
+                                  : <span className="source-local-badge">Local</span>}
+                              </td>
+                              <td className="quantity-cell">
+                                <span className="stock-pill empty">0 <span>un.</span></span>
+                              </td>
+                            </tr>
+                          )}
+                      </Fragment>
                     ))}
                   </tbody>
                 </table>

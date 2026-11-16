@@ -27,6 +27,17 @@ Desde la raíz del proyecto:
    npm run dev --prefix backend
    ```
 
+### Preparar variables para un despliegue futuro en Koyeb + Neon
+
+Esto solo describe la configuración; no crea ni conecta servicios. En Koyeb se podrán cargar las variables desde su panel, sin subir `.env`:
+
+- `DATABASE_URL`: URL PostgreSQL de Neon. La aplicación usa TLS con validación de certificado cuando se configura esta variable. No hace falta configurar `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` ni `DB_PASSWORD` en ese caso.
+- `PORT`: puerto que proporciona Koyeb. En local, el servidor sigue usando `APP_PORT` (o 3000 si no está definido).
+- `AUTH_JWT_SECRET`: clave aleatoria de producción, distinta de la local.
+- Las variables `TIENDANUBE_*` necesarias para OAuth/webhooks, con la URL pública final en `TIENDANUBE_REDIRECT_URI`.
+
+Para desarrollo local, dejá `DATABASE_URL` vacío y usá las variables `DB_*` y Docker Compose como antes. Antes de desplegar habrá que cargar los secretos en Koyeb, configurar Neon, aplicar `npm run db:migrate --prefix backend` usando la URL de producción y probar el backend en su URL pública.
+
 ### Recuperar el acceso de la cuenta propietaria
 
 Si olvidaste el email, ejecutá `npm run auth:reset-owner --prefix backend` para mostrar localmente los emails de las cuentas propietarias. Para cambiar la contraseña, cargá el email elegido y una contraseña nueva (mínimo 12 caracteres) en variables temporales de PowerShell y ejecutá el mismo comando. No vuelvas a usar `auth:bootstrap`: solo funciona cuando todavía no hay usuarios.
@@ -59,5 +70,6 @@ Si olvidaste el email, ejecutá `npm run auth:reset-owner --prefix backend` para
 - Enviá el token como `Authorization: Bearer <token>`.
 - `GET /api/stores/:storeId/inventory/balances` requiere membresía en esa tienda. Acepta filtros opcionales `productVariantId` y `locationId`.
 - `POST /api/stores/:storeId/inventory/movements` requiere rol `owner`, `admin` o `manager`. El rol `staff` puede consultar saldos, pero no modificar el inventario.
+- `GET /api/stores/:storeId/inventory/settings` devuelve el umbral de stock bajo de la tienda. `PATCH` con `{"lowStockThreshold":0}` lo modifica y requiere rol `owner` o `admin`. El umbral inicial es 0; se consideran bajas las variantes con esa cantidad o menos.
 
 El `storeId` se toma de la ruta y se verifica contra las membresías del usuario autenticado. No se acepta un `storeId` en el cuerpo del movimiento. El registro público y la gestión de usuarios se mantienen deshabilitados; las credenciales se crean mediante el comando de bootstrap hasta implementar invitaciones y administración de miembros.

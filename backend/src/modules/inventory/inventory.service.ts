@@ -4,7 +4,8 @@ import {
   InventoryMovement,
   Location,
   Product,
-  ProductVariant
+  ProductVariant,
+  Store
 } from '../../database/models/index.js';
 import { sequelize } from '../../database/sequelize.js';
 
@@ -40,6 +41,36 @@ export class InventoryError extends Error {
     super(message);
     this.name = 'InventoryError';
   }
+}
+
+export async function getLowStockThreshold(storeId: string): Promise<number> {
+  const store = await Store.findByPk(storeId, { attributes: ['lowStockThreshold'] });
+  if (!store) {
+    throw new InventoryError('Store was not found.', 404, 'STORE_NOT_FOUND');
+  }
+  return store.lowStockThreshold;
+}
+
+export async function updateLowStockThreshold(storeId: string, value: unknown): Promise<number> {
+  if (
+    typeof value !== 'number' ||
+    !Number.isSafeInteger(value) ||
+    value < 0 ||
+    value > 2_147_483_647
+  ) {
+    throw new InventoryError(
+      'lowStockThreshold must be a non-negative integer.',
+      400,
+      'INVALID_INPUT'
+    );
+  }
+
+  const store = await Store.findByPk(storeId);
+  if (!store) {
+    throw new InventoryError('Store was not found.', 404, 'STORE_NOT_FOUND');
+  }
+  await store.update({ lowStockThreshold: value });
+  return store.lowStockThreshold;
 }
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

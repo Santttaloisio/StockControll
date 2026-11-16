@@ -13,6 +13,7 @@ export class Store extends Model<InferAttributes<Store>, InferCreationAttributes
   declare name: string;
   declare timezone: CreationOptional<string>;
   declare currency: CreationOptional<string>;
+  declare lowStockThreshold: CreationOptional<number>;
   declare createdAt: CreationOptional<Date>;
   declare updatedAt: CreationOptional<Date>;
 
@@ -192,6 +193,7 @@ Store.init(
     name: { type: DataTypes.STRING(150), allowNull: false },
     timezone: { type: DataTypes.STRING(64), allowNull: false, defaultValue: 'America/Argentina/Buenos_Aires' },
     currency: { type: DataTypes.STRING(3), allowNull: false, defaultValue: 'ARS' },
+    lowStockThreshold: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
     createdAt: DataTypes.DATE,
     updatedAt: DataTypes.DATE
   },

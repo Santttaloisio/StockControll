@@ -52,7 +52,7 @@ export function requireStoreAdminAccess(
 ): void {
   const role = request.storeAccess?.role;
   if (!role || !['owner', 'admin'].includes(role)) {
-    next(new AuthenticationError('Only a store owner or administrator can connect integrations.', 403, 'FORBIDDEN'));
+    next(new AuthenticationError('Only a store owner or administrator can perform this action.', 403, 'FORBIDDEN'));
     return;
   }
 

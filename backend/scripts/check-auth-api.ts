@@ -41,6 +41,10 @@ async function expectStatus(
 
 try {
   const fixture = await sequelize.transaction(async (transaction) => {
+    const owner = await User.create(
+      { email: `owner-${randomBytes(8).toString('hex')}@example.test`, passwordHash: await bcrypt.hash('test-password-123', 4) },
+      { transaction }
+    );
     const manager = await User.create(
       { email: `manager-${randomBytes(8).toString('hex')}@example.test`, passwordHash: await bcrypt.hash('test-password-123', 4) },
       { transaction }
@@ -70,12 +74,15 @@ try {
       { storeId: store.id, name: 'Auth API test location', type: 'warehouse' },
       { transaction }
     );
+    await StoreMembership.create({ storeId: store.id, userId: owner.id, role: 'owner' }, { transaction });
     await StoreMembership.create({ storeId: store.id, userId: manager.id, role: 'manager' }, { transaction });
     await StoreMembership.create({ storeId: store.id, userId: staff.id, role: 'staff' }, { transaction });
 
     return {
+      ownerId: owner.id,
       managerId: manager.id,
       staffId: staff.id,
+      ownerEmail: owner.email,
       managerEmail: manager.email,
       staffEmail: staff.email,
       storeId: store.id,
@@ -86,7 +93,7 @@ try {
   });
 
   storeIds.push(fixture.storeId, fixture.unrelatedStoreId);
-  userIds.push(fixture.managerId, fixture.staffId);
+  userIds.push(fixture.ownerId, fixture.managerId, fixture.staffId);
   variantId = fixture.variantId;
   locationId = fixture.locationId;
 
@@ -109,7 +116,10 @@ try {
   };
   const managerToken = await signIn(fixture.managerEmail);
   const staffToken = await signIn(fixture.staffEmail);
+  const ownerToken = await signIn(fixture.ownerEmail);
+  const managerAuthorization = 'Bearer '.concat(managerToken);
   const staffAuthorization = 'Bearer '.concat(staffToken);
+  const ownerAuthorization = 'Bearer '.concat(ownerToken);
 
   await expectStatus(
     await fetch(`${baseUrl}/api/auth/stores`),
@@ -128,7 +138,7 @@ try {
     (staffStores.data as { id: string; name: string }[]).some(
       (store) => store.id === fixture.storeId && store.name === 'Auth API test store'
     ),
-    'store listing did not include the user’s store.'
+    'store listing did not include the userâ€™s store.'
   );
 
   await expectStatus(
@@ -163,6 +173,59 @@ try {
     (staffProducts.data as { name: string; variants: { sku: string; quantity: number }[] }[])
       .some((product) => product.name === 'Auth API test product' && product.variants[0]?.quantity === 0),
     'product catalog did not include variants with zero stock.'
+  );
+  const initialInventorySettings = await expectStatus(
+    await fetch(`${baseUrl}/api/stores/${fixture.storeId}/inventory/settings`, {
+      headers: { authorization: staffAuthorization }
+    }),
+    200,
+    'staff inventory settings read'
+  );
+  assert(
+    (initialInventorySettings.data as { lowStockThreshold: number }).lowStockThreshold === 0,
+    'new stores should default to alerting only at zero stock.'
+  );
+  await expectStatus(
+    await fetch(`${baseUrl}/api/stores/${fixture.storeId}/inventory/settings`, {
+      method: 'PATCH',
+      headers: { authorization: managerAuthorization, 'content-type': 'application/json' },
+      body: JSON.stringify({ lowStockThreshold: 5 })
+    }),
+    403,
+    'manager inventory settings write'
+  );
+  await expectStatus(
+    await fetch(`${baseUrl}/api/stores/${fixture.storeId}/inventory/settings`, {
+      method: 'PATCH',
+      headers: { authorization: ownerAuthorization, 'content-type': 'application/json' },
+      body: JSON.stringify({ lowStockThreshold: -1 })
+    }),
+    400,
+    'negative inventory alert threshold'
+  );
+  const updatedInventorySettings = await expectStatus(
+    await fetch(`${baseUrl}/api/stores/${fixture.storeId}/inventory/settings`, {
+      method: 'PATCH',
+      headers: { authorization: ownerAuthorization, 'content-type': 'application/json' },
+      body: JSON.stringify({ lowStockThreshold: 5 })
+    }),
+    200,
+    'owner inventory settings write'
+  );
+  assert(
+    (updatedInventorySettings.data as { lowStockThreshold: number }).lowStockThreshold === 5,
+    'owner inventory settings update did not persist the threshold.'
+  );
+  const persistedInventorySettings = await expectStatus(
+    await fetch(`${baseUrl}/api/stores/${fixture.storeId}/inventory/settings`, {
+      headers: { authorization: ownerAuthorization }
+    }),
+    200,
+    'owner inventory settings read after update'
+  );
+  assert(
+    (persistedInventorySettings.data as { lowStockThreshold: number }).lowStockThreshold === 5,
+    'inventory alert threshold was not persisted.'
   );
   const staffLocations = await expectStatus(
     await fetch(`${baseUrl}/api/stores/${fixture.storeId}/inventory/locations`, {
@@ -282,7 +345,7 @@ try {
     'invalid credentials'
   );
 
-  console.info('Login, JWT authentication, store isolation, role authorization, input validation, and inventory API checks passed.');
+  console.info('Login, JWT authentication, store isolation, role authorization, inventory settings, input validation, and inventory API checks passed.');
 } finally {
   if (server?.listening) {
     await new Promise<void>((resolve, reject) => {

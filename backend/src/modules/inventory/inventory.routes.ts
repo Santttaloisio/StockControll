@@ -2,20 +2,58 @@ import { Router } from 'express';
 import { authenticate } from '../../middlewares/authenticate.js';
 import {
   requireInventoryWriteAccess,
+  requireStoreAdminAccess,
   requireStoreMembership
 } from '../../middlewares/store-access.js';
 import {
   createInventoryMovement,
   InventoryError,
+  getLowStockThreshold,
   listInventoryBalances,
   listInventoryLocations,
   listRecentInventoryMovements,
-  listProductCatalog
+  listProductCatalog,
+  updateLowStockThreshold
 } from './inventory.service.js';
 
 export const inventoryRouter = Router({ mergeParams: true });
 
 inventoryRouter.use(authenticate, requireStoreMembership);
+
+inventoryRouter.get('/settings', async (request, response, next) => {
+  try {
+    const lowStockThreshold = await getLowStockThreshold(request.storeAccess!.storeId);
+    response.status(200).json({ data: { lowStockThreshold } });
+  } catch (error) {
+    next(error);
+  }
+});
+
+inventoryRouter.patch('/settings', requireStoreAdminAccess, async (request, response, next) => {
+  try {
+    if (
+      typeof request.body !== 'object' ||
+      request.body === null ||
+      Array.isArray(request.body) ||
+      Object.keys(request.body).length !== 1 ||
+      !Object.hasOwn(request.body, 'lowStockThreshold')
+    ) {
+      throw new InventoryError(
+        'Request body must contain only lowStockThreshold.',
+        400,
+        'INVALID_INPUT'
+      );
+    }
+
+    const lowStockThreshold = await updateLowStockThreshold(
+      request.storeAccess!.storeId,
+      request.body.lowStockThreshold
+    );
+    response.status(200).json({ data: { lowStockThreshold } });
+  } catch (error) {
+    next(error);
+  }
+});
 
 inventoryRouter.get('/balances', async (request, response, next) => {
   try {
