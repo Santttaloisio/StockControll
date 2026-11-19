@@ -12,6 +12,54 @@ import { processTiendanubeOrderWebhook } from './modules/integrations/tiendanube
 
 export const app = express();
 
+const configuredOrigins = new Set(
+  (process.env.CORS_ORIGINS ?? '')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean)
+);
+const localDevelopmentOrigins = new Set([
+  'http://localhost:5173',
+  'http://127.0.0.1:5173'
+]);
+
+app.use((request, response, next) => {
+  const origin = request.get('origin');
+  if (!origin) {
+    next();
+    return;
+  }
+
+  response.vary('Origin');
+  const isAllowed =
+    configuredOrigins.has(origin) ||
+    (process.env.NODE_ENV !== 'production' && localDevelopmentOrigins.has(origin));
+
+  if (!isAllowed) {
+    if (request.method === 'OPTIONS') {
+      response.status(403).json({
+        error: { code: 'ORIGIN_NOT_ALLOWED', message: 'This origin is not allowed.' }
+      });
+      return;
+    }
+
+    next();
+    return;
+  }
+
+  response.setHeader('Access-Control-Allow-Origin', origin);
+  response.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, OPTIONS');
+  response.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+  response.setHeader('Access-Control-Max-Age', '600');
+
+  if (request.method === 'OPTIONS') {
+    response.status(204).end();
+    return;
+  }
+
+  next();
+});
+
 app.post(
   '/api/integrations/tiendanube/webhooks/orders',
   express.raw({ type: 'application/json', limit: '64kb' }),

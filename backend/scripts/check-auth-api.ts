@@ -14,6 +14,7 @@ import {
 import { sequelize } from '../src/database/sequelize.js';
 
 process.env.AUTH_JWT_SECRET ??= randomBytes(32).toString('hex');
+process.env.CORS_ORIGINS = 'https://stockcontroll.example.pages.dev';
 
 const { app } = await import('../src/app.js');
 const storeIds: string[] = [];
@@ -104,6 +105,28 @@ try {
   });
   const address = server.address() as AddressInfo;
   const baseUrl = `http://127.0.0.1:${address.port}`;
+  const allowedPreflight = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'OPTIONS',
+    headers: {
+      origin: 'https://stockcontroll.example.pages.dev',
+      'access-control-request-method': 'POST',
+      'access-control-request-headers': 'authorization,content-type'
+    }
+  });
+  assert(allowedPreflight.status === 204, 'allowed frontend preflight did not succeed.');
+  assert(
+    allowedPreflight.headers.get('access-control-allow-origin') === 'https://stockcontroll.example.pages.dev',
+    'allowed frontend origin was not returned in CORS headers.'
+  );
+  const rejectedPreflight = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'OPTIONS',
+    headers: {
+      origin: 'https://untrusted.example',
+      'access-control-request-method': 'POST'
+    }
+  });
+  assert(rejectedPreflight.status === 403, 'unconfigured frontend origin was not rejected.');
+
   const signIn = async (email: string): Promise<string> => {
     const response = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',

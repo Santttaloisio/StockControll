@@ -19,6 +19,19 @@ npm run dev --prefix frontend
 
 Open the local URL printed by Vite (usually `http://localhost:5173`). Vite proxies `/api` requests to the backend at `http://localhost:3000`.
 
+## Publicar el piloto en Cloudflare Pages
+
+Creá el proyecto Pages conectado al repositorio con:
+
+- **Root directory:** `frontend`
+- **Build command:** `npm run build`
+- **Build output directory:** `dist`
+- **Environment variable:** `VITE_API_URL`, con el origen público de la API Koyeb (por ejemplo, `https://mi-api.koyeb.app`, sin `/` final).
+
+Después de publicar, cargá el origen asignado por Cloudflare Pages en `CORS_ORIGINS` en Koyeb, sin una barra final. La API y Tiendanube requieren HTTPS. Conservá el proxy de Vite para desarrollo local; si `VITE_API_URL` está vacío, el navegador sigue usando `/api` a través del proxy.
+
+El plan gratuito elegido es para un piloto: Koyeb puede dormir si no recibe tráfico y Neon suspende la base tras inactividad. Un monitor periódico a `/health` puede reducir el tiempo dormido, pero no garantiza que los webhooks siempre se procesen sin demora.
+
 The dashboard access token is kept in `sessionStorage` for the current browser tab. Importing the catalog reads from Tiendanube and stores products, variants, and initial stock in the selected StockControll store; it does not write stock changes back to Tiendanube. After the complete catalog import, the backend enables order webhooks: new orders update internal stock, cancellations reverse the movement, and payment status is recorded for later sales statistics.
 
 The low-stock card starts with a threshold of zero, so it counts only variants with no available units. Store owners and admins can expand the card and save a different non-negative threshold; the setting is shared by store members.

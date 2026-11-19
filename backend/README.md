@@ -27,16 +27,25 @@ Desde la raíz del proyecto:
    npm run dev --prefix backend
    ```
 
-### Preparar variables para un despliegue futuro en Koyeb + Neon
+### Despliegue piloto en Koyeb + Neon
 
-Esto solo describe la configuración; no crea ni conecta servicios. En Koyeb se podrán cargar las variables desde su panel, sin subir `.env`:
+Configurá el backend en Koyeb con el directorio de trabajo `backend`, comando de build `npm run build` y comando de inicio `npm start`. Usá la URL PostgreSQL de Neon como `DATABASE_URL`; la aplicación valida TLS cuando se configura esta variable. No hace falta configurar las variables `DB_*`.
 
-- `DATABASE_URL`: URL PostgreSQL de Neon. La aplicación usa TLS con validación de certificado cuando se configura esta variable. No hace falta configurar `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` ni `DB_PASSWORD` en ese caso.
-- `PORT`: puerto que proporciona Koyeb. En local, el servidor sigue usando `APP_PORT` (o 3000 si no está definido).
+En Koyeb configurá estas variables desde el panel, nunca subas secretos al repositorio:
+
+- `DATABASE_URL`: cadena de conexión PostgreSQL de Neon.
 - `AUTH_JWT_SECRET`: clave aleatoria de producción, distinta de la local.
-- Las variables `TIENDANUBE_*` necesarias para OAuth/webhooks, con la URL pública final en `TIENDANUBE_REDIRECT_URI`.
+- `NODE_ENV`: `production`.
+- `CORS_ORIGINS`: origen exacto del proyecto Cloudflare Pages, por ejemplo `https://mi-proyecto.pages.dev`, sin `/` al final.
+- `TIENDANUBE_CLIENT_ID`, `TIENDANUBE_CLIENT_SECRET`, `TIENDANUBE_TOKEN_ENCRYPTION_KEY` y `TIENDANUBE_USER_AGENT`.
+- `TIENDANUBE_REDIRECT_URI`: URL pública de Koyeb terminada en `/api/integrations/tiendanube/callback`.
+- Koyeb proporciona `PORT`; en local, el servidor sigue usando `APP_PORT` (o 3000 si no está definido).
 
-Para desarrollo local, dejá `DATABASE_URL` vacío y usá las variables `DB_*` y Docker Compose como antes. Antes de desplegar habrá que cargar los secretos en Koyeb, configurar Neon, aplicar `npm run db:migrate --prefix backend` usando la URL de producción y probar el backend en su URL pública.
+El CLI de Neon agrega a `.env` una conexión agrupada en `DATABASE_URL` y una directa en `DATABASE_URL_UNPOOLED`. La aplicación usa la agrupada; `npm run db:migrate --prefix backend` selecciona automáticamente la directa para aplicar el esquema. Creá el usuario inicial con `auth:bootstrap` contra esa misma base y quitá las variables temporales `BOOTSTRAP_*` al terminar.
+
+**Limitación del piloto gratuito:** Koyeb Free puede escalar a cero tras una hora sin tráfico; un monitor externo consultando `/health` cada 50 minutos puede reducir las pausas, pero no garantiza disponibilidad ni entrega de webhooks. Neon Free también suspende el cómputo tras inactividad y tiene cuotas de uso. No se debe considerar esta configuración una garantía de operación continua.
+
+Para desarrollo local, dejá `DATABASE_URL` vacío y usá las variables `DB_*` y Docker Compose como antes.
 
 ### Recuperar el acceso de la cuenta propietaria
 

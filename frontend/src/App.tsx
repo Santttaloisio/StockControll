@@ -69,6 +69,7 @@ type ApiErrorBody = {
 
 const accessTokenKey = 'stockcontroll.accessToken'
 const selectedStoreKey = 'stockcontroll.selectedStoreId'
+const apiBaseUrl = import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, '') ?? ''
 const movementTypeLabels: Record<MovementRecord['type'], string> = {
   entry: 'Entrada',
   exit: 'Salida',
@@ -112,7 +113,7 @@ async function apiRequest<T>(
     headers.set('Content-Type', 'application/json')
   }
 
-  const response = await fetch(path, { ...options, headers })
+  const response = await fetch(`${apiBaseUrl}${path}`, { ...options, headers })
   const body: unknown = await response.json().catch(() => null)
 
   if (!response.ok) {
