@@ -10,6 +10,7 @@
     "db:check-inventory": "tsx scripts/check-inventory.ts",
     "api:check-auth": "tsx scripts/check-auth-api.ts",
     "api:check-cors": "tsx scripts/check-cors.ts",
+    "api:check-tiendanube-session": "tsx scripts/check-tiendanube-session.ts",
     "api:check-tiendanube-oauth": "tsx scripts/check-tiendanube-oauth.ts",
     "db:migrate": "tsx scripts/migrate.ts",
     "auth:bootstrap": "tsx scripts/bootstrap-owner.ts",

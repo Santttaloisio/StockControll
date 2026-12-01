@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import { User } from '../database/models/index.js';
 import { AuthenticationError, verifyAccessToken } from '../modules/auth/auth.service.js';
+import { resolveTiendanubeSession } from '../modules/auth/tiendanube-session.service.js';
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -15,6 +16,13 @@ export async function authenticate(
 
     if (!match) {
       throw new AuthenticationError('A bearer access token is required.', 401, 'UNAUTHENTICATED');
+    }
+
+    const storeId = await resolveTiendanubeSession(match[1]);
+    if (storeId) {
+      request.auth = { storeId, role: 'owner' };
+      next();
+      return;
     }
 
     const userId = await verifyAccessToken(match[1]);

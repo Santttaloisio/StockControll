@@ -1,5 +1,6 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
+import { SignJWT } from 'jose';
 import {
   InventoryBalance,
   InventoryMovement,
@@ -59,6 +60,7 @@ async function expectIntegrationError(action: () => Promise<unknown>, code: stri
 
 const originalFetch = globalThis.fetch;
 const mockAccessToken = `mock-token-${randomBytes(24).toString('hex')}`;
+let mockExternalStoreId = '123456789';
 const mockWebhooks: { event: string; url: string }[] = [];
 let mockOrder: Record<string, unknown> = {
   id: 9001,
@@ -162,7 +164,7 @@ try {
         access_token: mockAccessToken,
         token_type: 'bearer',
         scope: 'read_products,write_products,read_orders',
-        user_id: '123456789'
+        user_id: mockExternalStoreId
       });
     }
 
@@ -578,7 +580,52 @@ try {
     'TIENDANUBE_STORE_ALREADY_CONNECTED'
   );
 
-  console.info('OAuth, catalog import, signed order webhooks, idempotent stock deductions, payments, and cancellations passed.');
+  mockExternalStoreId = '987654321';
+  const installationResponse = await originalFetch(
+    `${baseUrl}/api/integrations/tiendanube/callback?code=mock-authorization-code`,
+    { redirect: 'manual' }
+  );
+  assert(installationResponse.status === 200, 'OAuth installation did not complete successfully.');
+  assert((await installationResponse.text()).includes('StockControll instalado'), 'OAuth callback did not confirm the app installation.');
+
+  const installedConnection = await TiendanubeConnection.findOne({
+    where: { externalStoreId: mockExternalStoreId }
+  });
+  if (!installedConnection) {
+    throw new Error('OAuth installation did not create a store connection.');
+  }
+  storeIds.push(installedConnection.storeId);
+  assert(
+    Boolean(await Location.findOne({ where: { storeId: installedConnection.storeId, name: 'Stock general' } })),
+    'OAuth installation did not create the default inventory location.'
+  );
+
+  const tiendanubeSessionToken = await new SignJWT({ user_id: mockExternalStoreId })
+    .setProtectedHeader({ alg: 'HS256' })
+    .setAudience(process.env.TIENDANUBE_CLIENT_ID as string)
+    .setIssuedAt()
+    .setExpirationTime('5m')
+    .sign(new TextEncoder().encode(process.env.TIENDANUBE_CLIENT_SECRET));
+  const installedStoreListResponse = await originalFetch(`${baseUrl}/api/auth/stores`, {
+    headers: { authorization: `Bearer ${tiendanubeSessionToken}` }
+  });
+  assert(installedStoreListResponse.status === 200, 'A Tiendanube session could not access its installed store.');
+  const installedStoreList = await installedStoreListResponse.json() as {
+    data: { id: string; role: string }[]
+  };
+  assert(
+    installedStoreList.data.length === 1 &&
+      installedStoreList.data[0].id === installedConnection.storeId &&
+      installedStoreList.data[0].role === 'owner',
+    'Tiendanube session was not limited to its own store.'
+  );
+  const crossStoreResponse = await originalFetch(
+    `${baseUrl}/api/stores/${fixtures.storeId}/inventory/products`,
+    { headers: { authorization: `Bearer ${tiendanubeSessionToken}` } }
+  );
+  assert(crossStoreResponse.status === 404, 'A Tiendanube session accessed another store.');
+
+  console.info('OAuth, automatic store installation, Nexo session authentication, store isolation, catalog import, and order webhooks passed.');
 } finally {
   globalThis.fetch = originalFetch;
   if (server?.listening) {

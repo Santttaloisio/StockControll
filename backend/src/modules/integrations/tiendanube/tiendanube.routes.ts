@@ -7,6 +7,7 @@ import {
 import {
   cancelAuthorization,
   completeAuthorization,
+  completeInstallation,
   createAuthorizationUrl,
   getConnectionStatus,
   TiendanubeIntegrationError
@@ -113,24 +114,30 @@ tiendanubeOAuthCallbackRouter.get('/callback', async (request, response, next) =
     const state = singleQueryValue(request.query.state);
     const providerError = singleQueryValue(request.query.error);
 
-    if (!state) {
-      throw new TiendanubeIntegrationError('OAuth state is missing. Start the connection again.', 400, 'INVALID_OAUTH_STATE');
-    }
     if (providerError) {
-      await cancelAuthorization(state);
+      if (state) await cancelAuthorization(state);
       throw new TiendanubeIntegrationError('Tiendanube authorization was not approved. Start the connection again.', 400, 'OAUTH_DENIED');
     }
     if (!code) {
-      await cancelAuthorization(state);
+      if (state) await cancelAuthorization(state);
       throw new TiendanubeIntegrationError('Tiendanube did not return an authorization code.', 400, 'INVALID_OAUTH_CODE');
     }
 
-    const externalStoreId = await completeAuthorization(code, state);
+    const externalStoreId = state
+      ? await completeAuthorization(code, state)
+      : await completeInstallation(code);
+
+    const title = state ? 'Tiendanube conectada' : 'StockControll instalado';
+    const message = state
+      ? 'La autorización se completó correctamente. Ya podés cerrar esta ventana.'
+      : 'La instalación se completó. Abrí StockControll desde Aplicaciones en el administrador de Tiendanube.';
     response.status(200).type('html').send(
-      '<!doctype html><html lang="es"><meta charset="utf-8"><title>Tiendanube conectada</title>' +
-      '<body><main><h1>Tiendanube conectada</h1><p>La autorización se completó correctamente. Ya podés cerrar esta ventana.</p></main></body></html>'
+      `<!doctype html><html lang="es"><meta charset="utf-8"><title>${title}</title>` +
+      `<body><main><h1>${title}</h1><p>${message}</p></main></body></html>`
     );
-    console.info('Tiendanube store connected successfully.', { externalStoreId });
+    console.info(state ? 'Tiendanube store connected successfully.' : 'Tiendanube app installed successfully.', {
+      externalStoreId
+    });
   } catch (error) {
     next(error);
   }

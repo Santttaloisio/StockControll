@@ -41,44 +41,43 @@ En Koyeb configurá estas variables desde el panel, nunca subas secretos al repo
 - `TIENDANUBE_REDIRECT_URI`: URL pública de Koyeb terminada en `/api/integrations/tiendanube/callback`.
 - Koyeb proporciona `PORT`; en local, el servidor sigue usando `APP_PORT` (o 3000 si no está definido).
 
-El CLI de Neon agrega a `.env` una conexión agrupada en `DATABASE_URL` y una directa en `DATABASE_URL_UNPOOLED`. La aplicación usa la agrupada; `npm run db:migrate --prefix backend` selecciona automáticamente la directa para aplicar el esquema. Creá el usuario inicial con `auth:bootstrap` contra esa misma base y quitá las variables temporales `BOOTSTRAP_*` al terminar.
+El CLI de Neon agrega a `.env` una conexión agrupada en `DATABASE_URL` y una directa en `DATABASE_URL_UNPOOLED`. La aplicación usa la agrupada; `npm run db:migrate --prefix backend` selecciona automáticamente la directa para aplicar el esquema. La instalación integrada crea automáticamente el registro de la tienda al completar OAuth; no ejecutes `auth:bootstrap` para producción.
 
 **Limitación del piloto gratuito:** Koyeb Free puede escalar a cero tras una hora sin tráfico; un monitor externo consultando `/health` cada 50 minutos puede reducir las pausas, pero no garantiza disponibilidad ni entrega de webhooks. Neon Free también suspende el cómputo tras inactividad y tiene cuotas de uso. No se debe considerar esta configuración una garantía de operación continua.
 
-Para desarrollo local, dejá `DATABASE_URL` vacío y usá las variables `DB_*` y Docker Compose como antes.
+Para desarrollo local, dejá `DATABASE_URL` vacío y usá las variables `DB_*` y Docker Compose como antes. El login propio y `auth:bootstrap` quedan disponibles para desarrollo local; la versión de producción usa el contexto autenticado de Tiendanube.
 
 ### Recuperar el acceso de la cuenta propietaria
 
 Si olvidaste el email, ejecutá `npm run auth:reset-owner --prefix backend` para mostrar localmente los emails de las cuentas propietarias. Para cambiar la contraseña, cargá el email elegido y una contraseña nueva (mínimo 12 caracteres) en variables temporales de PowerShell y ejecutá el mismo comando. No vuelvas a usar `auth:bootstrap`: solo funciona cuando todavía no hay usuarios.
 
-## Conectar una tienda de prueba de Tiendanube
+## Aplicación integrada de Tiendanube
 
-1. Creá un usuario propietario con `auth:bootstrap` si todavía no lo hiciste.
-2. En el Portal de Partners, configurá los permisos `read_products`, `write_products` y `read_orders`. `read_orders` permite consultar pedidos y activar sus notificaciones. Esta primera versión usa una ubicación única; no necesita permisos de ubicaciones.
-3. Configurá la URL de retorno de la aplicación con la misma URL HTTPS pública que pondrás en `TIENDANUBE_REDIRECT_URI`, terminando en `/api/integrations/tiendanube/callback`.
-4. Copiá el ID de aplicación a `TIENDANUBE_CLIENT_ID` y su secreto a `TIENDANUBE_CLIENT_SECRET` en `.env`. No los compartas ni los subas a Git.
+StockControll se carga dentro del administrador de Tiendanube. Nexo obtiene un token de sesión firmado por Tiendanube para las solicitudes al backend; no se solicita un usuario ni contraseña propios en producción. La conexión OAuth de la instalación crea el registro interno de la tienda y guarda el token de API cifrado.
+
+1. En el Portal de Partners, elegí el formato de aplicación integrada y configurá la URL del panel con la URL pública de Cloudflare Pages.
+2. Configurá los permisos `read_products`, `write_products` y `read_orders`. Esta primera versión usa una ubicación única y no necesita permisos de ubicaciones.
+3. Configurá la URL de retorno HTTPS de Koyeb terminada en `/api/integrations/tiendanube/callback`.
+4. En Cloudflare Pages, definí `VITE_API_URL` con la URL de Koyeb y `VITE_TIENDANUBE_CLIENT_ID` con el ID público de la app. En Koyeb, definí las variables listadas arriba, incluida la misma app ID y el secreto privado.
 5. Generá una clave de cifrado independiente y guardala en `TIENDANUBE_TOKEN_ENCRYPTION_KEY`:
 
    ```powershell
    node -p "require('node:crypto').randomBytes(32).toString('hex')"
    ```
 
-6. Para recibir el callback durante las pruebas locales, exponé el puerto 3000 con un túnel HTTPS temporal. Actualizá tanto el Portal de Partners como `TIENDANUBE_REDIRECT_URI` si cambia la URL del túnel.
-7. Con el servidor levantado, iniciá la autorización desde un usuario `owner` o `admin` mediante `GET /api/stores/:storeId/integrations/tiendanube/authorize` con su JWT. El servidor genera y valida `state`, y devuelve una `authorizationUrl` para abrir en el navegador.
-8. Consultá `GET /api/stores/:storeId/integrations/tiendanube/status` para confirmar la conexión. El token se cifra con AES-256-GCM y nunca se devuelve en las respuestas.
-9. Configurá `TIENDANUBE_USER_AGENT` en `.env` con el nombre de la aplicación y un email de contacto o URL, según el formato del ejemplo. La API exige este encabezado en cada solicitud.
-10. Consultá `GET /api/stores/:storeId/integrations/tiendanube/products?page=1` para ver una página de productos y variantes en modo de solo lectura. Devuelve hasta 30 productos por página, incluyendo SKU y stock; no guarda datos ni cambia la tienda.
-11. Para importar las páginas del catálogo al inventario local, usá `POST /api/stores/:storeId/integrations/tiendanube/products/import?page=1` y continuá con las páginas indicadas. La primera importación crea productos/variantes vinculados por sus IDs de Tiendanube, guarda la primera foto disponible y registra el stock disponible como entradas iniciales en una ubicación local. Las importaciones repetidas actualizan nombre, foto, SKU y atributos del catálogo, pero no vuelven a sumar stock ni escriben cambios en Tiendanube. Si hay varias ubicaciones activas, creá o elegí una ubicación activa llamada `Stock general` antes de importar.
-12. Al terminar la importación completa, StockControll registra webhooks de pedidos para `order/created`, `order/updated`, `order/edited`, `order/paid`, `order/cancelled` y `order/voided`. El endpoint público debe seguir disponible por HTTPS en el mismo host de `TIENDANUBE_REDIRECT_URI`; durante las pruebas, mantené activo el túnel HTTPS. Los webhooks se verifican con la firma HMAC de Tiendanube. Un pedido descuenta stock interno al crearse; si se cancela o se anula, se revierte ese movimiento. El estado de pago se guarda por separado para distinguir pedidos pagados de pendientes. Esta sincronización no escribe cambios de stock en Tiendanube.
-13. Desde la sección Estadísticas, un usuario `owner` o `admin` puede sincronizar pedidos anteriores. La importación es paginada, idempotente y no altera el stock: el stock inicial ya refleja el inventario actual de Tiendanube y volver a descontar ventas pasadas lo duplicaría. Se admiten hasta 10.000 pedidos por sincronización.
-14. `GET /api/stores/:storeId/analytics/products?months=12` devuelve los 10 productos más vendidos, unidades por variante, ventas mensuales por producto y tendencia comparando los últimos tres meses completos con los tres anteriores. `months` acepta 6, 12 o 24. Solo se cuentan pedidos pagados, no cancelados ni anulados. Los informes requieren membresía en la tienda; el historial completo solo lo pueden sincronizar `owner` y `admin`.
+6. Configurá `TIENDANUBE_USER_AGENT` con el nombre de la aplicación y un email de contacto o URL.
+7. Instalá la app en una tienda de prueba. Tiendanube debe volver al callback de Koyeb con el código OAuth; el backend crea la tienda y confirma la instalación. Después abrí StockControll desde Aplicaciones en el admin y probá importar el catálogo.
+8. La importación completa registra webhooks de pedidos para `order/created`, `order/updated`, `order/edited`, `order/paid`, `order/cancelled` y `order/voided`. Un pedido descuenta stock interno al crearse; si se cancela o anula, se revierte ese movimiento. Esta sincronización no escribe cambios de stock en Tiendanube.
+9. Desde Estadísticas, sincronizá pedidos anteriores. La importación es paginada e idempotente y no altera el stock. Se admiten hasta 10.000 pedidos por sincronización.
+
+Durante el desarrollo local, el login propio sigue disponible. Para probar Nexo se necesita una URL HTTPS pública y configurar temporalmente la app de prueba para apuntar a esa URL.
 
 ## Autenticación y rutas
 
-- `POST /api/auth/login` recibe `{"email":"...","password":"..."}` y devuelve un JWT de acceso que vence en 30 minutos.
-- Enviá el token como `Authorization: Bearer <token>`.
+- En producción, el frontend obtiene con Nexo un JWT de sesión firmado por Tiendanube y lo envía como `Authorization: Bearer <token>`. El backend verifica la firma con `TIENDANUBE_CLIENT_SECRET` y limita el acceso a la tienda instalada.
+- El login `POST /api/auth/login` y `auth:bootstrap` están disponibles solo en desarrollo local. En producción, el cliente entra desde el administrador de Tiendanube y no necesita una cuenta ni contraseña StockControll.
 - `GET /api/stores/:storeId/inventory/balances` requiere membresía en esa tienda. Acepta filtros opcionales `productVariantId` y `locationId`.
 - `POST /api/stores/:storeId/inventory/movements` requiere rol `owner`, `admin` o `manager`. El rol `staff` puede consultar saldos, pero no modificar el inventario.
 - `GET /api/stores/:storeId/inventory/settings` devuelve el umbral de stock bajo de la tienda. `PATCH` con `{"lowStockThreshold":0}` lo modifica y requiere rol `owner` o `admin`. El umbral inicial es 0; se consideran bajas las variantes con esa cantidad o menos.
 
-El `storeId` se toma de la ruta y se verifica contra las membresías del usuario autenticado. No se acepta un `storeId` en el cuerpo del movimiento. El registro público y la gestión de usuarios se mantienen deshabilitados; las credenciales se crean mediante el comando de bootstrap hasta implementar invitaciones y administración de miembros.
+El `storeId` se toma de la ruta y se verifica contra la tienda asociada a la sesión autenticada o contra las membresías del usuario local. No se acepta un `storeId` en el cuerpo del movimiento. El registro público y la gestión de usuarios se mantienen deshabilitados.

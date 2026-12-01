@@ -2,6 +2,10 @@ import bcrypt from 'bcryptjs';
 import { Store, StoreMembership, User } from '../src/database/models/index.js';
 import { sequelize } from '../src/database/sequelize.js';
 
+if (process.env.NODE_ENV === 'production') {
+  throw new Error('Owner bootstrap is disabled in production; install StockControll from Tiendanube instead.');
+}
+
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
   if (!value) {

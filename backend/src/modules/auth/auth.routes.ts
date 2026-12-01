@@ -17,6 +17,13 @@ const loginLimiter = rateLimit({
 });
 
 authRouter.post('/login', loginLimiter, async (request, response, next) => {
+  if (process.env.NODE_ENV === 'production') {
+    response.status(410).json({
+      error: { code: 'PASSWORD_LOGIN_DISABLED', message: 'Open StockControll from your Tiendanube admin.' }
+    });
+    return;
+  }
+
   try {
     response.status(200).json(await login(request.body));
   } catch (error) {
@@ -26,8 +33,21 @@ authRouter.post('/login', loginLimiter, async (request, response, next) => {
 
 authRouter.get('/stores', authenticate, async (request, response, next) => {
   try {
+    if (request.auth?.storeId) {
+      const store = await Store.findByPk(request.auth.storeId, { attributes: ['id', 'name'] });
+      if (!store) {
+        response.status(404).json({ error: { code: 'STORE_NOT_FOUND', message: 'Store access is not available.' } });
+        return;
+      }
+
+      response.status(200).json({
+        data: [{ id: store.id, name: store.name, role: request.auth.role ?? 'owner' }]
+      });
+      return;
+    }
+
     const memberships = await StoreMembership.findAll({
-      where: { userId: request.auth!.userId },
+      where: { userId: request.auth!.userId! },
       attributes: ['storeId', 'role'],
       include: [{ model: Store, as: 'store', attributes: ['name'] }],
       order: [['createdAt', 'ASC']]

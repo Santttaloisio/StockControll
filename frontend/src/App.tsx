@@ -1,4 +1,12 @@
 import { Fragment, useEffect, useMemo, useState, type FormEvent } from 'react'
+import {
+  connectTiendanubeAdmin,
+  getTiendanubeSessionToken,
+  getTiendanubeStoreName,
+  isTiendanubeEmbedded,
+  subscribeToTiendanubeNavigation,
+  syncTiendanubePathname,
+} from './nexo'
 import './App.css'
 
 type StoreSummary = {
@@ -108,7 +116,8 @@ async function apiRequest<T>(
   options: RequestInit = {},
 ): Promise<T> {
   const headers = new Headers(options.headers)
-  headers.set('Authorization', `Bearer ${token}`)
+  const requestToken = isTiendanubeEmbedded ? await getTiendanubeSessionToken() : token
+  headers.set('Authorization', `Bearer ${requestToken}`)
   if (options.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
   }
@@ -138,14 +147,16 @@ async function requestProductAnalytics(
 
 function App() {
   const [accessToken, setAccessToken] = useState(
-    () => sessionStorage.getItem(accessTokenKey) ?? '',
+    () => isTiendanubeEmbedded ? '' : sessionStorage.getItem(accessTokenKey) ?? '',
   )
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [stores, setStores] = useState<StoreSummary[]>([])
   const [selectedStoreId, setSelectedStoreId] = useState(
-    () => sessionStorage.getItem(selectedStoreKey) ?? '',
+    () => isTiendanubeEmbedded ? '' : sessionStorage.getItem(selectedStoreKey) ?? '',
   )
+  const [tiendanubeStoreName, setTiendanubeStoreName] = useState('')
+  const [embeddedError, setEmbeddedError] = useState('')
   const [products, setProducts] = useState<CatalogProduct[]>([])
   const [lowStockThreshold, setLowStockThreshold] = useState(0)
   const [lowStockThresholdDraft, setLowStockThresholdDraft] = useState('0')
@@ -169,7 +180,7 @@ function App() {
   const [movementReference, setMovementReference] = useState('')
   const [movementNotes, setMovementNotes] = useState('')
   const [pageLoading, setPageLoading] = useState(
-    () => Boolean(sessionStorage.getItem(accessTokenKey)),
+    () => isTiendanubeEmbedded || Boolean(sessionStorage.getItem(accessTokenKey)),
   )
   const [loginLoading, setLoginLoading] = useState(false)
   const [importLoading, setImportLoading] = useState(false)
@@ -181,6 +192,50 @@ function App() {
   const [analyticsError, setAnalyticsError] = useState('')
   const [analyticsNotice, setAnalyticsNotice] = useState('')
   const [notice, setNotice] = useState('')
+
+  useEffect(() => {
+    if (!isTiendanubeEmbedded) return
+
+    let active = true
+    const unsubscribe = subscribeToTiendanubeNavigation((pathname) => {
+      if (pathname.startsWith('/movimientos')) setActiveSection('movements')
+      else if (pathname.startsWith('/estadisticas')) setActiveSection('analytics')
+      else setActiveSection('products')
+    })
+    connectTiendanubeAdmin()
+      .then(async () => {
+        const storeName = await getTiendanubeStoreName()
+        if (!active) return
+        setTiendanubeStoreName(storeName)
+        setAccessToken('tiendanube-session')
+      })
+      .catch((connectionError: unknown) => {
+        if (active) {
+          setEmbeddedError(
+            connectionError instanceof Error
+              ? connectionError.message
+              : 'No se pudo conectar con el administrador de Tiendanube.',
+          )
+          setPageLoading(false)
+        }
+      })
+
+    return () => {
+      active = false
+      unsubscribe()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!isTiendanubeEmbedded || !accessToken) return
+
+    const pathname = activeSection === 'movements'
+      ? '/movimientos'
+      : activeSection === 'analytics'
+        ? '/estadisticas'
+        : '/productos'
+    syncTiendanubePathname(pathname)
+  }, [accessToken, activeSection])
 
   const selectedStore = stores.find((store) => store.id === selectedStoreId)
   const filteredProducts = useMemo(() => {
@@ -227,12 +282,19 @@ function App() {
     apiRequest<{ data: StoreSummary[] }>('/api/auth/stores', accessToken)
       .then(({ data }) => {
         if (!active) return
-        setStores(data)
-        const previousStore = data.find((store) => store.id === selectedStoreId)
-        const nextStoreId = previousStore?.id ?? data[0]?.id ?? ''
+        const storeList = data.map((store) =>
+          isTiendanubeEmbedded && tiendanubeStoreName
+            ? { ...store, name: tiendanubeStoreName }
+            : store,
+        )
+        setStores(storeList)
+        const previousStore = isTiendanubeEmbedded
+          ? storeList[0]
+          : storeList.find((store) => store.id === selectedStoreId)
+        const nextStoreId = previousStore?.id ?? storeList[0]?.id ?? ''
         if (nextStoreId && nextStoreId !== selectedStoreId) setPageLoading(true)
         setSelectedStoreId(nextStoreId)
-        if (nextStoreId) sessionStorage.setItem(selectedStoreKey, nextStoreId)
+        if (nextStoreId && !isTiendanubeEmbedded) sessionStorage.setItem(selectedStoreKey, nextStoreId)
       })
       .catch((requestError: unknown) => {
         if (!active) return
@@ -251,7 +313,7 @@ function App() {
     return () => {
       active = false
     }
-  }, [accessToken, selectedStoreId])
+  }, [accessToken, selectedStoreId, tiendanubeStoreName])
 
   useEffect(() => {
     if (!accessToken || !selectedStoreId) {
@@ -607,6 +669,23 @@ function App() {
   }
 
   if (!accessToken) {
+    if (isTiendanubeEmbedded) {
+      return (
+        <main className="login-page">
+          <section className="login-card">
+            <div className="brand-lockup">
+              <span className="brand-mark">S</span>
+              <span>StockControll</span>
+            </div>
+            <h1>{embeddedError ? 'No se pudo abrir la aplicación' : 'Conectando con Tiendanube'}</h1>
+            <p className={embeddedError ? 'feedback error' : 'login-description'} role={embeddedError ? 'alert' : undefined}>
+              {embeddedError || 'Estamos verificando tu tienda para cargar el panel.'}
+            </p>
+          </section>
+        </main>
+      )
+    }
+
     return (
       <main className="login-page">
         <section className="login-card">
@@ -692,11 +771,13 @@ function App() {
               <span>Datos de tu tienda</span>
             </div>
           </div>
-          <button className="user-button" onClick={handleLogout} type="button">
-            <span className="avatar">{email.charAt(0).toUpperCase() || 'U'}</span>
-            <span className="user-email">{email}</span>
-            <span aria-hidden="true">↪</span>
-          </button>
+          {!isTiendanubeEmbedded && (
+            <button className="user-button" onClick={handleLogout} type="button">
+              <span className="avatar">{email.charAt(0).toUpperCase() || 'U'}</span>
+              <span className="user-email">{email}</span>
+              <span aria-hidden="true">↪</span>
+            </button>
+          )}
         </div>
       </aside>
 
@@ -731,7 +812,7 @@ function App() {
                 setAnalyticsNotice('')
                 setError('')
                 setSelectedStoreId(event.target.value)
-                sessionStorage.setItem(selectedStoreKey, event.target.value)
+                if (!isTiendanubeEmbedded) sessionStorage.setItem(selectedStoreKey, event.target.value)
               }}
               value={selectedStoreId}
             >

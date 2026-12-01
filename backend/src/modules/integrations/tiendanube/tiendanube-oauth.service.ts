@@ -1,6 +1,6 @@
 import { createCipheriv, createHash, randomBytes } from 'node:crypto';
 import { Op, QueryTypes } from 'sequelize';
-import { StoreMembership, TiendanubeConnection } from '../../../database/models/index.js';
+import { Location, Store, StoreMembership, TiendanubeConnection } from '../../../database/models/index.js';
 import { sequelize } from '../../../database/sequelize.js';
 
 const authorizationBaseUrl = 'https://www.tiendanube.com/apps';
@@ -263,6 +263,55 @@ export async function completeAuthorization(code: string, state: string): Promis
     await TiendanubeConnection.create(
       {
         storeId,
+        externalStoreId: authorization.externalStoreId,
+        ...encryptedToken,
+        grantedScopes: authorization.scopes
+      },
+      { transaction }
+    );
+  });
+
+  return authorization.externalStoreId;
+}
+
+export async function completeInstallation(code: string): Promise<string> {
+  if (code.length === 0 || code.length > 2048) {
+    throw new TiendanubeIntegrationError('Tiendanube authorization code is invalid.', 400, 'INVALID_OAUTH_CODE');
+  }
+
+  validateTiendanubeOAuthConfiguration();
+  const authorization = await exchangeAuthorizationCode(code);
+  const encryptedToken = encryptAccessToken(authorization.accessToken);
+
+  await sequelize.transaction(async (transaction) => {
+    const existingConnection = await TiendanubeConnection.findOne({
+      where: { externalStoreId: authorization.externalStoreId },
+      transaction
+    });
+
+    if (existingConnection) {
+      await existingConnection.update(
+        {
+          ...encryptedToken,
+          grantedScopes: authorization.scopes,
+          isActive: true
+        },
+        { transaction }
+      );
+      return;
+    }
+
+    const store = await Store.create(
+      { name: `Tienda Tiendanube ${authorization.externalStoreId}` },
+      { transaction }
+    );
+    await Location.create(
+      { storeId: store.id, name: 'Stock general', type: 'other' },
+      { transaction }
+    );
+    await TiendanubeConnection.create(
+      {
+        storeId: store.id,
         externalStoreId: authorization.externalStoreId,
         ...encryptedToken,
         grantedScopes: authorization.scopes

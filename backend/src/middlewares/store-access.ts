@@ -15,6 +15,20 @@ export async function requireStoreMembership(
       throw new AuthenticationError('Store access is not available.', 404, 'STORE_NOT_FOUND');
     }
 
+    if (request.auth.storeId) {
+      if (request.auth.storeId !== storeId) {
+        throw new AuthenticationError('Store access is not available.', 404, 'STORE_NOT_FOUND');
+      }
+
+      request.storeAccess = { storeId, role: request.auth.role ?? 'owner' };
+      next();
+      return;
+    }
+
+    if (!request.auth.userId) {
+      throw new AuthenticationError('Store access is not available.', 404, 'STORE_NOT_FOUND');
+    }
+
     const membership = await StoreMembership.findOne({
       where: { storeId, userId: request.auth.userId },
       attributes: ['role']
